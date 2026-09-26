@@ -1,0 +1,244 @@
+version: "3.9"
+
+# ────────────────────────────────────────────────────────
+# PS048 – On-Demand Construction Equipment Rental & Asset Dispatch System
+# Full backend stack: 4 PostgreSQL databases + Eureka + Gateway + 4 services
+# ────────────────────────────────────────────────────────
+
+services:
+
+  # ── Databases ─────────────────────────────────────────
+
+  contractor-db:
+    image: postgres:16-alpine
+    container_name: contractor-db
+    environment:
+      POSTGRES_DB: contractor_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+    ports:
+      - "5432:5432"
+    volumes:
+      - contractor-db-data:/var/lib/postgresql/data
+    networks:
+      - buildasset-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d contractor_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  equipment-db:
+    image: postgres:16-alpine
+    container_name: equipment-db
+    environment:
+      POSTGRES_DB: equipment_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+    ports:
+      - "5433:5432"
+    volumes:
+      - equipment-db-data:/var/lib/postgresql/data
+    networks:
+      - buildasset-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d equipment_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rental-db:
+    image: postgres:16-alpine
+    container_name: rental-db
+    environment:
+      POSTGRES_DB: rental_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+    ports:
+      - "5434:5432"
+    volumes:
+      - rental-db-data:/var/lib/postgresql/data
+    networks:
+      - buildasset-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d rental_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  dispatch-db:
+    image: postgres:16-alpine
+    container_name: dispatch-db
+    environment:
+      POSTGRES_DB: dispatch_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+    ports:
+      - "5435:5432"
+    volumes:
+      - dispatch-db-data:/var/lib/postgresql/data
+    networks:
+      - buildasset-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d dispatch_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Eureka Server ──────────────────────────────────────
+
+  eureka-server:
+    build:
+      context: ./eureka-server
+      dockerfile: Dockerfile
+    container_name: eureka-server
+    ports:
+      - "8761:8761"
+    networks:
+      - buildasset-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # ── Microservices ──────────────────────────────────────
+
+  contractor-service:
+    build:
+      context: ./contractor-service
+      dockerfile: Dockerfile
+    container_name: contractor-service
+    ports:
+      - "8081:8081"
+    environment:
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: jdbc:postgresql://contractor-db:5432/contractor_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET:-BuildAsset-PS048-local-development-jwt-secret-key-32bytes-min!}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+    depends_on:
+      contractor-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - buildasset-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  equipment-service:
+    build:
+      context: ./equipment-service
+      dockerfile: Dockerfile
+    container_name: equipment-service
+    ports:
+      - "8082:8082"
+    environment:
+      SERVER_PORT: 8082
+      SPRING_DATASOURCE_URL: jdbc:postgresql://equipment-db:5432/equipment_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET:-BuildAsset-PS048-local-development-jwt-secret-key-32bytes-min!}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+    depends_on:
+      equipment-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - buildasset-net
+
+  rental-service:
+    build:
+      context: ./rental-service
+      dockerfile: Dockerfile
+    container_name: rental-service
+    ports:
+      - "8083:8083"
+    environment:
+      SERVER_PORT: 8083
+      SPRING_DATASOURCE_URL: jdbc:postgresql://rental-db:5432/rental_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET:-BuildAsset-PS048-local-development-jwt-secret-key-32bytes-min!}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      SERVICE_CLIENT_USERNAME: ${SERVICE_CLIENT_USERNAME:-admin@buildasset.local}
+      SERVICE_CLIENT_PASSWORD: ${SERVICE_CLIENT_PASSWORD}
+    depends_on:
+      rental-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      contractor-service:
+        condition: service_healthy
+    networks:
+      - buildasset-net
+
+  dispatch-service:
+    build:
+      context: ./dispatch-service
+      dockerfile: Dockerfile
+    container_name: dispatch-service
+    ports:
+      - "8084:8084"
+    environment:
+      SERVER_PORT: 8084
+      SPRING_DATASOURCE_URL: jdbc:postgresql://dispatch-db:5432/dispatch_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-1234}
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET:-BuildAsset-PS048-local-development-jwt-secret-key-32bytes-min!}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      SERVICE_CLIENT_USERNAME: ${SERVICE_CLIENT_USERNAME:-admin@buildasset.local}
+      SERVICE_CLIENT_PASSWORD: ${SERVICE_CLIENT_PASSWORD}
+    depends_on:
+      dispatch-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      contractor-service:
+        condition: service_healthy
+    networks:
+      - buildasset-net
+
+  # ── API Gateway ────────────────────────────────────────
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      SERVER_PORT: 8080
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - buildasset-net
+
+# ── Volumes ────────────────────────────────────────────
+
+volumes:
+  contractor-db-data:
+  equipment-db-data:
+  rental-db-data:
+  dispatch-db-data:
+
+# ── Networks ───────────────────────────────────────────
+
+networks:
+  buildasset-net:
+    driver: bridge
